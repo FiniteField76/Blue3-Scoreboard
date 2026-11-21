@@ -34,13 +34,22 @@ async function setup(initial={}) {
     else if(url==="/api/connect") {
       if(state.failConnect){status=502;result={error:"连接失败",pending:Boolean(state.pending)};}
       else {state.connected=true;result=state.catalog;}
+    } else if(url==="/api/statistics") {
+      if(state.queryGate) await state.queryGate;
+      if(state.queryError){status=502;result={error:"服务器暂时无法连接"};}
+      else result={ok:true,view:body.view,score_scale:10000,match_count:2,
+        player:{id:1,name:"蓝白碗"},rows:state.queryEmpty?[]:body.view==="records"?
+        [{id:1,name:"蓝白碗",rank:1,matches:16,total_units:100000},{id:2,name:"<img src=x>",rank:2,matches:8,total_units:-100000}]:
+        [{id:2,name:"admin",matches:8,wins:1,draws:0,losses:0,difference_units:400000},
+         {id:4,name:"8g",matches:6,wins:0,draws:1,losses:0,difference_units:0},
+         {id:3,name:"fox",matches:6,wins:0,draws:0,losses:1,difference_units:-300000}]};
     } else if(url==="/api/submit") {
       if(state.loseReply){status=502;state.pending={server_url:"http://server:8766",payload:body};result={error:"响应中断",pending:true};}
       else {status=201;state.pending=null;result={ok:true,id:42,participants:body.entries.length};}
     } else result={ok:true};
     return {ok:status>=200&&status<300,status,json:async()=>plain(result)};
   };
-  for(const file of ["form.js","app.js"])vm.runInContext(fs.readFileSync(path.join(__dirname,"web",file),"utf8"),dom.getInternalVMContext(),{filename:file});
+  for(const file of ["form.js","app.js","query.js"])vm.runInContext(fs.readFileSync(path.join(__dirname,"web",file),"utf8"),dom.getInternalVMContext(),{filename:file});
   const get=(id)=>window.document.getElementById(id);
   const fill=(id,value)=>{get(id).value=value;get(id).dispatchEvent(new window.Event("input",{bubbles:true}));};
   const submit=(id)=>get(id).dispatchEvent(new window.Event("submit",{bubbles:true,cancelable:true}));
@@ -96,7 +105,7 @@ function scores(ui) {
   assert.equal(ui.get("entry-fields").disabled,true);assert.equal(ui.get("submit").disabled,true);
   assert.equal(ui.get("connection-badge").textContent,"连接失败");
   for(const id of ["catalog-title","create-season-form","create-player-form","new-season-name","new-player-name"])assert.equal(ui.get(id),null);
-  assert(ui.get("client-version").textContent.includes("1.3.0"));
+  assert(ui.get("client-version").textContent.includes("1.3.1"));
   const oldPending=plain(pending);oldPending.payload.rate="2";
   const legacy=await setup({pending:oldPending});await connect(legacy);
   assert.equal(legacy.get("rate"),null);assert.equal(legacy.get("total-0").textContent,"+200");
@@ -106,8 +115,55 @@ function scores(ui) {
   assert.equal(legacy.calls.filter((call)=>call.url==="/api/submit").at(-1).body.rate,"1");
   const changedDefault=await setup({catalog:{...plain(catalog),rate:"10"}});await connect(changedDefault);scores(changedDefault);
   changedDefault.submit("entry-form");await flush();assert.equal(changedDefault.calls.find((call)=>call.url==="/api/submit").body.rate,"1");
+  const query=await setup();await connect(query);scores(query);
+  const tab=(name)=>query.dom.window.document.querySelector('[data-view="'+name+'"]').click();
+  const change=(id)=>query.get(id).dispatchEvent(new query.dom.window.Event("change",{bubbles:true}));
+  const queryCalls=()=>query.calls.filter((call)=>call.url==="/api/statistics");
+  tab("records");
+  assert(query.get("entry-panel").classList.contains("hidden"));
+  assert(!query.get("query-panel").classList.contains("hidden"));
+  query.submit("query-form");await flush();
+  assert.deepEqual(queryCalls().at(-1).body,{view:"records",competition_ids:[]});
+  assert(query.get("query-body").textContent.includes("+10"));
+  assert.equal(query.get("query-body").querySelector("img"),null);
+  query.get("query-all").checked=false;change("query-all");
+  assert(query.get("query-result").classList.contains("hidden"));
+  const initialQueries=queryCalls().length;
+  query.submit("query-form");await flush();
+  assert.equal(queryCalls().length,initialQueries);
+  assert(query.get("query-error").textContent.includes("至少选择"));
+  for(const item of query.get("query-seasons").querySelectorAll("input"))item.checked=true;
+  change("query-seasons");query.submit("query-form");await flush();
+  assert.deepEqual(queryCalls().at(-1).body.competition_ids,[13,14]);
+  tab("benefactors");query.submit("query-form");await flush();
+  assert(query.get("query-error").textContent.includes("选手"));
+  query.fill("query-player","1");change("query-player");query.submit("query-form");await flush();
+  assert.deepEqual(queryCalls().at(-1).body,{view:"benefactors",competition_ids:[13,14],player_id:1});
+  assert.deepEqual(Array.from(query.get("query-body").querySelectorAll("tr"),(r)=>r.children[4].textContent),["+40","0","-30"]);
+  tab("entry");assert.equal(query.get("base-0").value,"100");assert.equal(query.get("count-0").value,"8");
+  query.submit("entry-form");await flush();
+  assert.equal(query.calls.filter((call)=>call.url==="/api/submit").length,1);
+  assert.equal(query.calls.filter((call)=>call.url==="/api/submit")[0].body.rate,"1");
+  tab("records");query.state.queryEmpty=true;query.submit("query-form");await flush();
+  assert(query.get("query-body").textContent.includes("暂无成绩"));
+  query.state.queryEmpty=false;query.state.queryError=true;query.submit("query-form");await flush();
+  assert(query.get("query-result").classList.contains("hidden"));
+  assert(query.get("query-error").textContent.includes("无法连接"));
+  query.state.queryError=false;
+  let release;query.state.queryGate=new Promise((resolve)=>{release=resolve;});
+  query.submit("query-form");await flush();tab("benefactors");release();await flush();
+  assert(query.get("query-result").classList.contains("hidden"));
+  assert.equal(query.get("query-title").textContent,"恩人榜");
+  query.state.queryGate=null;
+  query.state.failConnect=true;query.submit("connection-form");await flush();
+  assert.equal(query.get("query-fields").disabled,true);
+  const historical=await setup({catalog:{...plain(catalog),query_players:[...plain(catalog.players),{id:5,name:"旧选手",active:0}]}});
+  await connect(historical);
+  assert(historical.get("query-player").textContent.includes("旧选手（已停用）"));
+  assert(!historical.get("player-0").textContent.includes("旧选手"));
+  for(const item of [query,historical])item.dom.window.close();
   for(const item of [ui,restored,legacy,changedDefault]) {
     assert(!item.calls.some((call)=>call.url.startsWith("/api/catalog/")));item.dom.window.close();
   }
-  console.log("Passed fixed-rate submission, removed creation controls, legacy retry preservation, real-DOM entry, restart recovery and connection checks.");
+  console.log("Passed records/benefactors, multi-season/all-season scope, retained draft, stale-query handling, historical players, fixed-rate submission, removed creation controls, legacy retry preservation, real-DOM entry, restart recovery and connection checks.");
 })().catch((error)=>{console.error(error);process.exitCode=1;});

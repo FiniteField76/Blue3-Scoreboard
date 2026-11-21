@@ -140,9 +140,31 @@ def main():
             assert len(store.state()["matches"]) == 3
             with urllib.request.urlopen(client2 + "/") as response:
                 html=response.read().decode("utf-8")
-                assert 'id="rate"' not in html and 'create-player-form' not in html and '1.3.0' in html
+                assert 'id="rate"' not in html and 'create-player-form' not in html and '1.3.1' in html
+            # Query both native executables, including a different season and
+            # positive/negative opponent transfers, without writing more rounds.
+            other = store.create_competition({"name": "Query-only empty season"})
+            before_queries = store.state()
+            for address, token in [(client1, token1), (client2, token2)]:
+                status, ranking = request(address, "/api/statistics", {"view": "records", "competition_ids": []}, token)
+                assert status == 200, ranking
+                assert [r["total_units"] for r in ranking["rows"]] == [3000000, -600000, -900000, -1500000], ranking
+                status, single = request(address, "/api/statistics", {"view": "records", "competition_ids": [season, other]}, token)
+                assert status == 200 and single["rows"] == ranking["rows"], single
+                status, empty = request(address, "/api/statistics", {"view": "records", "competition_ids": [other]}, token)
+                assert status == 200 and empty["rows"] == [], empty
+                status, opponents = request(address, "/api/statistics", {"view": "benefactors", "competition_ids": [], "player_id": 1}, token)
+                assert status == 200, opponents
+                assert [(r["id"], r["difference_units"]) for r in opponents["rows"]] == [(2, 1500000), (3, 900000), (4, 600000)], opponents
+                status, negative = request(address, "/api/statistics", {"view": "benefactors", "competition_ids": [], "player_id": 2}, token)
+                assert status == 200, negative
+                assert [(r["id"], r["difference_units"]) for r in negative["rows"]] == [(3, 0), (4, 0), (1, -1500000)], negative
+            assert store.state() == before_queries
+            with urllib.request.urlopen(client2 + "/query.js") as response:
+                assert response.status == 200 and b"/api/statistics" in response.read()
             print(json.dumps({"ok": True, "fixed_rate": "1", "catalog_creation_unavailable": True,
-                "clients": 2, "saved_matches": 3, "lost_response_retry": "same record", "client_restart_recovery": True,
+                "queries": "all, multi-season, empty, positive and negative net scores",
+                "query_did_not_write_data": True, "clients": 2, "saved_matches": 3, "lost_response_retry": "same record", "client_restart_recovery": True,
                 "admin_visible": True},ensure_ascii=False))
         finally:
             for process, address, token in clients:

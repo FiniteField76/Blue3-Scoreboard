@@ -3,15 +3,16 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Blue3 · 共享录分 1.3.0</title>
+  <title>Blue3 · 共享录分 1.3.1</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/app.css">
   <script src="/form.js" defer></script>
   <script src="/app.js" defer></script>
+  <script src="/query.js" defer></script>
 </head>
 <body>
   <main class="shell">
-    <header class="masthead"><div class="brand"><img src="/favicon.svg" alt="" width="44" height="44"><div><span class="eyebrow">BLUE3 SCOREBOARD</span><h1>共享录分</h1><span class="subtle" id="client-version">客户端 1.3.0</span></div></div><button id="quit" class="text-button" type="button">退出客户端</button></header>
+    <header class="masthead"><div class="brand"><img src="/favicon.svg" alt="" width="44" height="44"><div><span class="eyebrow">BLUE3 SCOREBOARD</span><h1>共享录分</h1><span class="subtle" id="client-version">客户端 1.3.1</span></div></div><button id="quit" class="text-button" type="button">退出客户端</button></header>
     <p class="intro">选择赛季, 填写本场成绩, 提交到大家共用的计分板.</p>
     <section class="card connection-card" aria-labelledby="connection-title">
       <div class="section-heading"><h2 id="connection-title">连接服务器</h2><span id="connection-badge" class="badge">未连接</span></div>
@@ -24,7 +25,12 @@
       </form>
       <p id="connection-status" class="helper" role="status">首次使用时, 填入服务器地址和录分码. 地址会自动记住.</p>
     </section>
-    <section class="card entry-card" aria-labelledby="entry-title">
+    <nav class="view-tabs" aria-label="客户端功能">
+      <button type="button" data-view="entry" aria-pressed="true">录分</button>
+      <button type="button" data-view="records" aria-pressed="false">战绩查询</button>
+      <button type="button" data-view="benefactors" aria-pressed="false">恩人榜</button>
+    </nav>
+    <section id="entry-panel" class="card entry-card" aria-labelledby="entry-title">
       <div class="section-heading"><div><span class="eyebrow">NEW MATCH</span><h2 id="entry-title">录入本场成绩</h2></div><span id="roster-count" class="subtle">等待连接</span></div>
       <form id="entry-form" novalidate>
         <fieldset id="entry-fields" disabled>
@@ -43,6 +49,25 @@
         <div id="receipt" class="message success hidden" role="status"></div>
         <div class="form-footer"><span id="submission-note">提交成功后, 成绩会直接计入所选赛季.</span><div><button id="new-round" class="button secondary hidden" type="button">新建下一场</button><button id="submit" class="button primary" type="submit" disabled>提交本场成绩</button></div></div>
       </form>
+    </section>
+    <section id="query-panel" class="card query-card hidden" aria-labelledby="query-title">
+      <div class="section-heading"><h2 id="query-title">战绩查询</h2><span class="subtle">按得分降序排列</span></div>
+      <form id="query-form">
+        <fieldset id="query-fields" disabled>
+          <label id="query-player-label" class="hidden">查询选手<select id="query-player"><option value="">请选择选手</option></select></label>
+          <div class="scope-heading"><span>赛季范围</span><label class="check-label"><input id="query-all" type="checkbox" checked>全部赛季</label></div>
+          <div id="query-seasons" class="query-seasons"><p class="helper">连接后可选择赛季。</p></div>
+          <p class="helper">取消“全部赛季”后，可以勾选一个或多个赛季。</p>
+          <button id="query-run" class="button primary" type="submit">查询战绩</button>
+        </fieldset>
+      </form>
+      <p id="query-status" class="helper" role="status">请先连接服务器。</p>
+      <p id="query-error" class="message error hidden" role="alert"></p>
+      <div id="query-result" class="hidden">
+        <p id="query-caption" class="helper"></p>
+        <div class="table-scroll"><table class="query-table"><thead id="query-head"></thead><tbody id="query-body"></tbody></table></div>
+      </div>
+      <p id="benefactor-note" class="helper hidden">以查询选手为视角：正分表示从对手获得分数，负分表示输给对手。分数流向沿用主机现有的计算规则。</p>
     </section>
     <footer class="page-footer">Blue3 Scoreboard · 共享数据库, 同步每一场成绩. <a href="/third-party.txt" target="_blank" rel="noopener">第三方许可</a></footer>
   </main>

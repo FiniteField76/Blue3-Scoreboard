@@ -70,6 +70,7 @@ function update() {
     for(const option of $("player-"+i).options) option.disabled=Number(option.value)>0&&Number(option.value)!==entry.player_id&&ids.includes(Number(option.value));
   });
   $("add-player").disabled=locked||rows.length>=200||rows.length>=(catalog?.players.length||0);
+  window.ScoreQueries?.update();
 }
 function applyCatalog(value, preserve=true) {
   const oldSeason=$("season").value, hadCatalog=Boolean(catalog);
@@ -85,6 +86,7 @@ function applyCatalog(value, preserve=true) {
   $("connection-status").className="helper";
   renderRows();
   if(pending) restorePending();
+  window.ScoreQueries?.catalogChanged(value);
 }
 function restorePending() {
   const value=pending.payload;
@@ -113,6 +115,7 @@ async function loadConfig() {
 $("connection-form").addEventListener("submit",async(event)=>{
   event.preventDefault(); if(busy) return;
   busy=true; update();
+  window.ScoreQueries?.invalidate("正在连接服务器，请稍候。");
   const requested=$("server-url").value.trim();
   try {
     const previousServer=catalog?.server_id;
@@ -150,6 +153,7 @@ $("entry-form").addEventListener("submit",async(event)=>{
   try {
     const result=await request("/api/submit",payload);
     pending=null;submitted=true;
+    window.ScoreQueries?.invalidate("成绩已更新，请重新查询。");
     const season=catalog.competitions.find((item)=>item.id===payload.competition_id);
     $("receipt").textContent="提交成功 · "+(season?.name||"赛季 #"+payload.competition_id)+"\n记录 #"+result.id+" 已写入服务器数据库, 共 "+result.participants+" 位选手.";
     $("receipt").classList.remove("hidden");

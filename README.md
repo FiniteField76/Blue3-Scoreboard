@@ -1,3 +1,20 @@
+## Update on Nov 22, 2026 — v1.3.1
+
+The Windows client now includes **战绩查询 (Score Rankings)** and **恩人榜 (Net Scores by Opponent)**.
+
+- Select multiple seasons or all seasons to view cumulative player scores in descending order.
+- Select a player and season scope to view net scores against each opponent, also in descending order. Positive values mean the selected player gained points from that opponent; negative values mean they lost points to that opponent.
+- The host's opponent statistics and Excel exports now use the same descending net-score order. Existing scoring rules and the database structure are preserved.
+- New client submissions still use `rate = 1`. Season and player management remain on the host. Switching client tabs preserves the current score-entry draft.
+
+Update both the host program files and the Windows EXE to use the new queries. Preserve the host's entire `data` folder, including the database and access configuration. The server address and entry code remain unchanged.
+
+Download v1.3.1: [Windows client](releases/Blue3-ScoreEntry-Windows.zip) · [Host update package](releases/vibe-scoreboard.zip).
+
+Before replacing the EXE, finish or confirm any pending submission and click **退出客户端** (Exit Client) in the old page. The new page displays **客户端 1.3.1** (Client 1.3.1).
+
+---
+
 ## Update on Nov 14, 2026
 
 Shared score entry is now available through a Windows client and a server running on the host computer. The latest Windows client is **v1.3.0**.

@@ -83,7 +83,7 @@ func connectApp(t *testing.T, app *application, address string) {
 
 func TestEmbeddedPagesAndScripts(t *testing.T) {
 	app := newTestApp(t, t.TempDir())
-	for _, path := range []string{"/", "/app.js", "/app.css", "/form.js", "/favicon.svg"} {
+	for _, path := range []string{"/", "/app.js", "/query.js", "/app.css", "/form.js", "/favicon.svg"} {
 		recorder := httptest.NewRecorder()
 		app.ServeHTTP(recorder, httptest.NewRequest("GET", path, nil))
 		if recorder.Code != 200 || recorder.Body.Len() < 30 {

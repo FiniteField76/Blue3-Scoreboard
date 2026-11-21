@@ -1084,7 +1084,7 @@ def technical_stats(state, matches, player_id=None):
             "players": sorted(records.values(), key=lambda r: (not r["matches"], r["average_rank"] or 0, -r["total_units"], r["id"])),
             "player_id": player_id, "opponents": sorted(
                 (r for r in opponents.values() if r["wins"] + r["draws"] + r["losses"]),
-                key=lambda r: (-r["matches"], r["id"]))}
+                key=lambda r: (-r["difference_units"], r["id"]))}
 
 
 def leaderboard(state, matches):

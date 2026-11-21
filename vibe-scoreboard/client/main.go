@@ -254,7 +254,7 @@ func (app *application) clearPending() error {
 	return nil
 }
 
-const clientVersion = "1.3.0"
+const clientVersion = "1.3.1"
 
 var requestKeyPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{8,80}$`)
 
@@ -354,6 +354,8 @@ func (app *application) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/connect":
 			app.connect(w, r)
+		case "/api/statistics":
+			app.statistics(w, r)
 		case "/api/submit":
 			app.submit(w, r)
 		case "/api/quit":
@@ -375,12 +377,12 @@ func (app *application) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		sendJSON(w, 200, map[string]string{"service": "blue3-score-entry-client", "version": clientVersion})
 	case "/api/config":
 		app.config(w)
-	case "/", "/index.html", "/app.js", "/form.js", "/app.css", "/favicon.svg", "/third-party.txt":
+	case "/", "/index.html", "/app.js", "/query.js", "/form.js", "/app.css", "/favicon.svg", "/third-party.txt":
 		name := strings.TrimPrefix(r.URL.Path, "/")
 		if name == "" {
 			name = "index.html"
 		}
-		contentType := map[string]string{"index.html": "text/html; charset=utf-8", "app.js": "text/javascript; charset=utf-8", "form.js": "text/javascript; charset=utf-8",
+		contentType := map[string]string{"index.html": "text/html; charset=utf-8", "app.js": "text/javascript; charset=utf-8", "query.js": "text/javascript; charset=utf-8", "form.js": "text/javascript; charset=utf-8",
 			"app.css": "text/css; charset=utf-8", "favicon.svg": "image/svg+xml", "third-party.txt": "text/plain; charset=utf-8"}[name]
 		body, err := assets.ReadFile("web/" + name)
 		if err != nil {

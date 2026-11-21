@@ -227,7 +227,7 @@ function technicalStats(matches, playerId = null) {
     r.win_rate = count ? r.wins/count : null;
   }
   return {players:[...players.values()].sort((a,b) => Number(!a.matches)-Number(!b.matches) || (a.average_rank || 0)-(b.average_rank || 0) || b.total_units-a.total_units || a.id-b.id),
-    opponents:playerId ? [...opponents.values()].filter((r) => r.wins+r.draws+r.losses).sort((a,b) => b.matches-a.matches || a.id-b.id) : []};
+    opponents:playerId ? [...opponents.values()].filter((r) => r.wins+r.draws+r.losses).sort((a,b) => b.difference_units-a.difference_units || a.id-b.id) : []};
 }
 function renderTechnical(matches) {
   const prior = Number($("technical-player").value);

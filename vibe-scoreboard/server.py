@@ -16,9 +16,9 @@ import webbrowser
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urlparse, parse_qs
 
-from app import AppError, AppServer, ROOT, ScoreStore, positive_id
+from app import AppError, AppServer, ROOT, SCORE_SCALE, ScoreStore, positive_id, filter_matches, technical_stats
 
 
 def load_access_config(directory: Path):
@@ -54,11 +54,48 @@ class EntryServer(ThreadingHTTPServer):
         with self.store.connection() as db:
             players = [dict(row) for row in db.execute("SELECT id,name FROM players WHERE active=1 ORDER BY id")]
             competitions = [dict(row) for row in db.execute("SELECT id,name,note FROM competitions ORDER BY id")]
+            query_players = [dict(row) for row in db.execute("SELECT id,name,active FROM players ORDER BY id")]
         return {"ok": True, "api_version": 1, "server_id": self.server_id,
                 "server_name": "Blue3 Scoreboard", "rate": "1",
                 "server_time": datetime.now().isoformat(timespec="minutes"),
-                "players": players, "competitions": competitions,
-                "capabilities": {"create_players": True, "create_competitions": True}}
+                "players": players, "competitions": competitions, "query_players": query_players,
+                "capabilities": {"create_players": True, "create_competitions": True, "statistics": True}}
+
+    def statistics(self, query):
+        if query.get("server_id") != [self.server_id]:
+            raise AppError("服务器已变更, 请重新连接后查询.", 409)
+        view = query.get("view", [])
+        if view not in (["records"], ["benefactors"]):
+            raise AppError("请选择战绩查询或恩人榜.")
+        state = self.store.state()
+        matches = filter_matches(state, query)
+        player_id = None
+        if view == ["benefactors"]:
+            if len(query.get("player", [])) != 1:
+                raise AppError("请选择一名查询选手.")
+            player_id = positive_id(query["player"][0])
+        stats = technical_stats(state, matches, player_id)
+        if player_id is None:
+            # Include historical results even when a player is inactive or a
+            # score-only import has a battle count of zero.
+            participants = {e["player_id"] for m in matches for e in m["entries"]}
+            rows = [{key: r[key] for key in ("id", "name", "matches", "total_units")}
+                    for r in stats["players"] if r["id"] in participants]
+            rows.sort(key=lambda r: (-r["total_units"], r["id"]))
+            previous = None
+            for position, row in enumerate(rows, 1):
+                if previous != row["total_units"]:
+                    rank = position
+                row["rank"] = rank
+                previous = row["total_units"]
+            player = None
+        else:
+            rows = stats["opponents"]
+            player = next({"id": p["id"], "name": p["name"]}
+                          for p in state["players"] if p["id"] == player_id)
+        return {"ok": True, "server_id": self.server_id, "view": view[0],
+                "score_scale": SCORE_SCALE, "match_count": stats["matches"],
+                "player": player, "rows": rows}
 
     def create_catalog_item(self, payload, kind):
         if not isinstance(payload, dict):
@@ -134,6 +171,9 @@ class EntryHandler(BaseHTTPRequestHandler):
             self.authenticate()
             if method == "GET" and path == "/api/entry/options":
                 self.reply(self.server.catalog())
+                return
+            if method == "GET" and path == "/api/entry/statistics":
+                self.reply(self.server.statistics(parse_qs(urlparse(self.path).query, keep_blank_values=True)))
                 return
             creators = {
                 "/api/entry/matches": self.server.create_entry,

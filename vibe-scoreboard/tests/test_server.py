@@ -1,4 +1,8 @@
 """Shared-client requests against the real HTTP listener and SQLite store."""
+import io
+import zipfile
+import xml.etree.ElementTree as ET
+from urllib.parse import urlencode
 import concurrent.futures
 import json
 import tempfile
@@ -8,7 +12,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from app import AppServer, ScoreStore, technical_stats
+from app import AppServer, ScoreStore, technical_stats, technical_excel_bytes
 from server import EntryServer, load_access_config
 
 
@@ -173,6 +177,86 @@ class SharedServerTests(unittest.TestCase):
         entry = self.store.state()['matches'][0]['entries'][0]
         self.assertEqual(entry['total_units'], 1253125)
         self.assertEqual(entry['battle_count'], 1)
+
+
+    def query_fixture(self):
+        other = self.store.create_competition({'name': 'Other season'})
+        for index, (season, scores) in enumerate([(self.season, [100, -60, -30, -10]),
+                                                 (other, [-90, 20, 60, 10])]):
+            payload = self.payload('query-fixture-' + str(index))
+            payload['competition_id'] = season
+            for entry, score in zip(payload['entries'], scores):
+                entry['base'] = str(score)
+            self.assertEqual(self.request('/api/entry/matches', 'POST', payload)[0], 201)
+        return other
+
+    def statistics_request(self, view='records', seasons=(), player=None, code=None, **extra):
+        query = {'server_id': self.config['server_id'], 'view': view, 'competition': list(seasons), **extra}
+        if player is not None:
+            query['player'] = player
+        return self.request('/api/entry/statistics?' + urlencode(query, doseq=True), code=code)
+
+    def test_statistics_all_multi_single_empty_and_inactive_history(self):
+        other = self.query_fixture()
+        before = self.store.state()
+        status, all_rows = self.statistics_request()
+        self.assertEqual(status, 200)
+        self.assertEqual([(r['id'], r['total_units']) for r in all_rows['rows']],
+                         [(3, 300000), (1, 100000), (4, 0), (2, -400000)])
+        self.assertEqual(all_rows['score_scale'], 10000)
+        self.assertEqual(self.statistics_request(seasons=[self.season, other])[1]['rows'], all_rows['rows'])
+        status, single = self.statistics_request(seasons=[self.season])
+        self.assertEqual(single['match_count'], 1)
+        self.assertEqual([r['total_units'] for r in single['rows']], [1000000, -100000, -300000, -600000])
+        self.assertEqual(self.store.state(), before)
+        empty = self.store.create_competition({'name': 'Empty'})
+        self.assertEqual(self.statistics_request(seasons=[empty])[1]['rows'], [])
+        self.store.update_player(2, {'active': False})
+        self.assertIn(2, [r['id'] for r in self.statistics_request()[1]['rows']])
+        options = self.request('/api/entry/options')[1]
+        self.assertNotIn(2, [r['id'] for r in options['players']])
+        self.assertIn(2, [r['id'] for r in options['query_players']])
+        self.assertEqual(self.statistics_request('benefactors', player=2)[0], 200)
+
+    def test_benefactors_direction_sort_and_export_use_same_values(self):
+        self.query_fixture()
+        status, body = self.statistics_request('benefactors', player=1)
+        self.assertEqual(status, 200)
+        self.assertEqual([(r['id'], r['difference_units']) for r in body['rows']],
+                         [(2, 400000), (4, 0), (3, -300000)])
+        reverse = self.statistics_request('benefactors', player=2)[1]
+        self.assertEqual(next(r['difference_units'] for r in reverse['rows'] if r['id'] == 1), -400000)
+        state = self.store.state()
+        self.assertEqual(body['rows'], technical_stats(state, state['matches'], 1)['opponents'])
+        with zipfile.ZipFile(io.BytesIO(technical_excel_bytes(state, state['matches'], 1))) as archive:
+            sheet = ET.fromstring(archive.read('xl/worksheets/sheet2.xml'))
+            ns = {'x': 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}
+            values = []
+            for row in sheet.findall('x:sheetData/x:row', ns)[1:]:
+                cell = row.findall('x:c', ns)[8]
+                values.append(float(cell.find('x:v', ns).text))
+            self.assertEqual(values, [40, 0, -30])
+
+    def test_statistics_rejects_invalid_scope_and_requires_entry_code(self):
+        self.query_fixture()
+        before = self.store.state()
+        for options, status in [({'code': 'wrong'}, 401), ({'server_id': 'wrong'}, 409),
+                                ({'view': 'unknown'}, 400), ({'seasons': [9999]}, 400),
+                                ({'view': 'benefactors'}, 400), ({'view': 'benefactors', 'player': 9999}, 400),
+                                ({'view': 'benefactors', 'player': 0}, 400)]:
+            with self.subTest(options=options):
+                self.assertEqual(self.statistics_request(**options)[0], status)
+        self.assertEqual(self.store.state(), before)
+
+    def test_statistics_preserves_zero_count_scores_and_tied_ranks(self):
+        payload = self.payload('query-zero-counts')
+        for entry, score in zip(payload['entries'], [10, 10, -10, -10]):
+            entry.update(base=str(score), battle_count=0)
+        self.assertEqual(self.request('/api/entry/matches', 'POST', payload)[0], 201)
+        rows = self.statistics_request()[1]['rows']
+        self.assertEqual([r['rank'] for r in rows], [1, 1, 3, 3])
+        self.assertEqual([r['matches'] for r in rows], [0, 0, 0, 0])
+        self.assertEqual([r['total_units'] for r in rows], [100000, 100000, -100000, -100000])
 
 
 if __name__ == '__main__':

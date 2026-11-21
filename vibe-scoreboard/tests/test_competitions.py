@@ -396,7 +396,9 @@ class NewHttpTests(StoreCase):
             self.assertEqual(rows[0],['查询选手','对手','同桌局数','同桌场数','胜','平','负','胜率','累计分数流向'])
             self.assertEqual(len(rows),4)
             self.assertTrue(all(len(row)==9 for row in rows))
-            self.assertEqual(rows[1],['选手 A','选手 C','10','2','1','0','1','0.5','-31'])
+            self.assertEqual(rows[1],['选手 A','选手 B','8','1','1','0','0','1','55'])
+            self.assertEqual(rows[2],['选手 A','选手 C','10','2','1','0','1','0.5','-31'])
+            self.assertEqual([float(row[8]) for row in rows[1:]], [55, -31, -72])
 
     def test_import_request_can_exceed_normal_json_size_limit(self):
         rows = tables.read_import_table(import_template_bytes(self.store.state()),'template.xlsx')

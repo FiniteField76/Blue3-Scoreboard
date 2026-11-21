@@ -692,7 +692,7 @@ function graphMatch(id,ids,scores) {
   run("openCompetitionSelection(); draftCompetitionIds=new Set([1]); applyCompetitionSelection({preventDefault(){}})");
   const season13Opponents=plain(run("technicalStats(filteredMatches(),1).opponents"));
   assert.deepEqual(season13Opponents.map((r)=>[r.id,r.matches,r.sessions,r.wins,r.draws,r.losses,r.win_rate,r.difference_units]),
-    [[3,10,2,1,0,1,0.5,-310000],[2,8,1,1,0,0,1,550000],[5,2,1,0,0,1,0,-720000]]);
+    [[2,8,1,1,0,0,1,550000],[3,10,2,1,0,1,0.5,-310000],[5,2,1,0,0,1,0,-720000]]);
   assert.equal((elements.get("opponent-body").innerHTML.match(/<tr>/g)||[]).length,3);
   assert(!elements.get("opponent-body").innerHTML.includes("选手 D"));
   assert(!elements.get("opponent-body").innerHTML.includes("选手 F"));
@@ -700,7 +700,7 @@ function graphMatch(id,ids,scores) {
   assert.deepEqual(plain(run("technicalStats(filteredMatches(),1).opponents.map((r)=>[r.id,r.matches,r.wins,r.draws,r.losses,r.win_rate])")),
     [[4,6,1,0,0,1],[6,6,1,0,0,1]]);
   assert.deepEqual(plain(run("technicalStats(filteredMatches(),4).opponents.map((r)=>[r.id,r.matches,r.wins,r.draws,r.losses])")),
-    [[1,6,0,0,1],[6,6,0,1,0]]);
+    [[6,6,0,1,0],[1,6,0,0,1]]);
   run("download=async(url)=>requests.push({url});");
   await run("exportTechnical()");
   const technicalUrl=new URL(context.requests.at(-1).url,"http://scoreboard.test");
