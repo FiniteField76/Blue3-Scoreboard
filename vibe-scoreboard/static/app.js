@@ -42,6 +42,10 @@ function parseInteger(value) {
   const number = Number(text);
   return Number.isSafeInteger(number) && Math.abs(number) <= 1000000 ? number : null;
 }
+function isKnockedOut(value) {
+  const points = parseInteger(value);
+  return points !== null && points <= 0;
+}
 function calculateMatch(payload) {
   const entries = payload.entries, ids = entries.map((e) => Number(e.player_id));
   const fail = (error) => ({ error });
@@ -66,6 +70,7 @@ function calculateMatch(payload) {
     if (points.some((n) => n === null)) return fail("请填写三人的整数点数, 范围为 -1,000,000 到 1,000,000.");
     if (chips.some((n) => n === null)) return fail("chip 必须是整数, 范围为 -1,000,000 到 1,000,000.");
     if (chips.reduce((a,b) => a+b,0) !== 0) return fail("三人的 chip 之和必须为 0.");
+    const startingTie = points.every((n) => n === 350);
     if (payload.rank_order) {
       order = payload.rank_order.map(Number);
       if (order.length !== 3 || new Set(order).size !== 3 || order.some((id) => !ids.includes(id))) return fail("请指定同分选手的先后名次, 每个名次只能选择一次.");
@@ -73,20 +78,23 @@ function calculateMatch(payload) {
       order = [...ids].sort((a,b) => points[ids.indexOf(b)]-points[ids.indexOf(a)]);
       const orderedPoints = order.map((id) => points[ids.indexOf(id)]);
       const topTie = orderedPoints[0] === orderedPoints[1] && orderedPoints[1] > orderedPoints[2];
-      if (new Set(points).size !== 3 && !topTie) return fail("点数相同, 请指定第二、三名或三人同分时的计分先后.");
+      if (new Set(points).size !== 3 && !topTie && !startingTie) return fail("点数相同, 请指定第二、三名或三人同分时的计分先后.");
     }
     const [first, second, third] = order.map((id) => ids.indexOf(id));
     if (points[first] < points[second] || points[second] < points[third]) return fail("名次须按点数从高到低排列, 只可调整同分者的先后.");
-    placements[third] = (points[third]-500)*10;
-    if (points[first] === points[second] && points[second] > points[third]) {
-      placements[first] = placements[second] = -placements[third]/2;
-    } else {
-      placements[second] = (points[second]-(points[second]<400 ? 500 : 400))*10;
-      placements[first] = -placements[second]-placements[third];
+    if (!startingTie) {
+      const placementPoints = points.map((n) => Math.max(0,n));
+      placements[third] = (placementPoints[third]-500)*10;
+      if (points[first] === points[second] && points[second] > points[third]) {
+        placements[first] = placements[second] = -placements[third]/2;
+      } else {
+        placements[second] = (placementPoints[second]-(placementPoints[second]<400 ? 500 : 400))*10;
+        placements[first] = -placements[second]-placements[third];
+      }
     }
     chipScores = chips.map((n) => n*300);
     entries.forEach((entry,i) => {
-      if (points[i] !== 0) return;
+      if (!isKnockedOut(points[i])) return;
       const recipient = Number(payload.knockouts?.[entry.player_id]);
       if (!ids.includes(recipient) || recipient === ids[i]) { missingAwards.push(ids[i]); return; }
       knockoutScores[i] -= 1000; knockoutScores[ids.indexOf(recipient)] += 1000;
@@ -687,11 +695,11 @@ function readMatchForm() {
   if (mode === "points") {
     const pts = payload.entries.map((e) => parseInteger(e.points)), ids = payload.entries.map((e) => e.player_id);
     for (const [loser, recipient] of Object.entries(knockoutAwards)) {
-      if (!ids.includes(Number(loser)) || pts[ids.indexOf(Number(loser))] !== 0 || !ids.includes(recipient) || Number(loser) === recipient) delete knockoutAwards[loser];
+      if (!ids.includes(Number(loser)) || !isKnockedOut(pts[ids.indexOf(Number(loser))]) || !ids.includes(recipient) || Number(loser) === recipient) delete knockoutAwards[loser];
     }
     payload.knockouts = { ...knockoutAwards };
     const sorted = [...pts].sort((a,b) => b-a), topTie = sorted[0] === sorted[1] && sorted[1] > sorted[2];
-    if (pts.every((n) => n !== null) && new Set(pts).size !== 3 && !topTie) {
+    if (pts.every((n) => n !== null) && new Set(pts).size !== 3 && !topTie && !pts.every((n) => n === 350)) {
       payload.rank_order = [1,2,3].map((rank) => ids.find((_,i) => Number($(`rank-${i}`).value) === rank));
     }
   }
@@ -705,12 +713,12 @@ function syncScoringFields() {
   document.querySelectorAll(".point-field").forEach((el) => el.classList.toggle("hidden",!pointsMode));
   document.querySelectorAll(".manual-field").forEach((el) => el.classList.toggle("hidden",pointsMode));
   $("autofill-button").classList.toggle("hidden",pointsMode);
-  $("scoring-hint").textContent = pointsMode ? "名次只看点数, chip 不影响名次. 一、二名同点数自动平分第三名的名次分, 二、三名同点数沿用原算法. chip 合计须为 0, 不检查点数总和." : "基础分合计为 0, 分数最多两位小数. 历史手动记录按原分数编辑.";
+  $("scoring-hint").textContent = pointsMode ? "名次只看点数. 一、二名同点数平分第三名的名次失分; 三人均为 350 时名次分为 0. 0 点及负点按 0 点计算名次分, 击飞赏 10pt 归所选击飞者. chip 合计须为 0, 不检查点数总和." : "基础分合计为 0, 分数最多两位小数. 历史手动记录按原分数编辑.";
   const pts = [0,1,2].map((i) => parseInteger($(`points-${i}`).value)), sorted = [...pts].sort((a,b) => b-a);
   const topTie = pts.every((n) => n !== null) && sorted[0] === sorted[1] && sorted[1] > sorted[2];
   [0,1,2].forEach((i) => {
     const allowed = pts.every((n) => n !== null) ? [1,2,3].filter((rank) => sorted[rank-1] === pts[i]) : [];
-    const tied = pointsMode && allowed.length > 1 && !topTie;
+    const tied = pointsMode && allowed.length > 1 && !topTie && !pts.every((n) => n === 350);
     $(`rank-label-${i}`).classList.toggle("hidden",!tied);
     const select = $(`rank-${i}`);
     for (const option of select.options) if (option.value) option.disabled = !allowed.includes(Number(option.value));
@@ -731,7 +739,7 @@ function validateMatch() {
     if (pointMode) $(`breakdown-${i}`).innerHTML = result.error ? "名次分 + chip 分 + 击飞赏 = 基础分" : `<span>名次 ${score(result.placements[i]*100)} / chip ${score(result.chipScores[i]*100)} / 击飞 ${pending ? '待选' : score(result.knockoutScores[i]*100)}</span><strong>基础分 ${pending ? '待定' : score(result.bases[i]*100)}</strong>`;
   });
   let title = result.error || (pending ? "请选择击飞赏归属" : "基础分合计为 0, 校验通过");
-  let detail = result.error ? (pointMode ? "基础分由点数、chip 和击飞赏自动计算." : "额外分不参与基础分零和校验.") : pending ? "0 点玩家扣 10 分, 请指定获得这 10 分的另一位本局玩家." : `本场 rate = ${payload.rate}, 总分合计 ${score(result.totals.reduce((a,b)=>a+b,0))}.`;
+  let detail = result.error ? (pointMode ? "基础分由点数、chip 和击飞赏自动计算." : "额外分不参与基础分零和校验.") : pending ? "0 点或负点玩家额外扣 10pt, 请选择获得这 10pt 的击飞者." : `本场 rate = ${payload.rate}, 总分合计 ${score(result.totals.reduce((a,b)=>a+b,0))}.`;
   let mode = result.error ? "invalid" : pending ? "" : "valid";
   const dateValid = Boolean($("match-date").value) && $("match-date").validity.valid;
   const competitionValid = Boolean(competitionById(payload.competition_id));
@@ -743,12 +751,12 @@ function validateMatch() {
   $("balance-box").querySelector(".balance-icon").innerHTML = icon(mode === "valid" ? "check" : "help");
   const manualBases = payload.entries.map((e) => parseCents(e.base));
   $("autofill-button").disabled = saving || manualBases[0] === null || manualBases[1] === null || Math.abs((manualBases[0] || 0)+(manualBases[1] || 0)) > 100000000;
-  const zeros = pointMode ? payload.entries.filter((e) => parseInteger(e.points) === 0) : [];
-  $("knockout-button").classList.toggle("hidden", !zeros.length);
+  const busted = pointMode ? payload.entries.filter((e) => isKnockedOut(e.points)) : [];
+  $("knockout-button").classList.toggle("hidden", !busted.length);
   $("knockout-button").disabled = Boolean(result.error) || saving;
   $("knockout-button").textContent = pending ? "选择击飞赏归属" : "修改击飞赏归属";
-  $("knockout-summary").classList.toggle("hidden",!zeros.length);
-  $("knockout-summary").textContent = zeros.map((e) => `${playerById(e.player_id)?.name}: -10 分 → ${playerById(knockoutAwards[e.player_id])?.name || '待选择'}: +10 分`).join("; ");
+  $("knockout-summary").classList.toggle("hidden",!busted.length);
+  $("knockout-summary").textContent = busted.map((e) => `${playerById(e.player_id)?.name}: -10pt → ${playerById(knockoutAwards[e.player_id])?.name || '待选择'}: +10pt`).join("; ");
   $("save-match").disabled = saving || Boolean(result.error) || !dateValid || !competitionValid;
   if (!saving) $("save-match").innerHTML = icon("check") + (pending ? "选择击飞赏并保存" : "保存对局");
   return !result.error && dateValid && competitionValid;
@@ -756,8 +764,8 @@ function validateMatch() {
 function beginKnockouts(saveAfter = false, force = false) {
   if (!validateMatch()) return;
   const payload = readMatchForm(), result = calculateMatch(payload);
-  const zeroIds = payload.entries.filter((e) => parseInteger(e.points) === 0).map((e) => e.player_id);
-  const queue = force ? zeroIds : result.missingAwards;
+  const bustedIds = payload.entries.filter((e) => isKnockedOut(e.points)).map((e) => e.player_id);
+  const queue = force ? bustedIds : result.missingAwards;
   if (!queue.length) return;
   knockoutPending = { queue: [...queue], ids: payload.entries.map((e) => e.player_id) };
   knockoutSavePending = saveAfter;
@@ -765,7 +773,7 @@ function beginKnockouts(saveAfter = false, force = false) {
 }
 function showNextKnockout() {
   const loser = knockoutPending.queue[0], ids = knockoutPending.ids;
-  $("knockout-description").textContent = `${playerById(loser)?.name} 本局为 0 点, 将扣除 10 分. 请选择这份击飞赏的获得者.`;
+  $("knockout-description").textContent = `${playerById(loser)?.name} 本局点数为 0 或负数, 名次分按 0 点计算, 再额外扣除 10pt. 请选择击飞者, 由其获得这 10pt.`;
   $("knockout-recipient").innerHTML = '<option value="">请选择本局玩家</option>' + ids.filter((id) => id !== loser).map((id) => `<option value="${id}"${knockoutAwards[loser] === id ? ' selected' : ''}>${esc(playerById(id)?.name)}</option>`).join('');
   if (!$("knockout-dialog").open) $("knockout-dialog").showModal();
 }

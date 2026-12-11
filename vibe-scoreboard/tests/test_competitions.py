@@ -198,6 +198,23 @@ class ImportTests(StoreCase):
         self.preview_commit(upload(detail_csv_bytes(state,state["matches"]),"ties.csv"),store=destination)
         self.assertEqual(semantics(destination.state()),semantics(state))
 
+    def test_negative_knockouts_and_starting_tie_roundtrip(self):
+        self.store.save_match(points("negative-knockout",values=(650,350,-100),chips=(0,0,0),rate="1",awards={"3":2}))
+        self.store.save_match(points("negative-top-tie",values=(525,525,-100),chips=(0,0,0),rate="1",awards={"3":1}))
+        mid = self.store.save_match(points("starting-tie",values=(350,350,350),chips=(0,0,0),rate="1"))
+        state = self.store.state()
+        self.preview_commit(self.payload())
+        self.assertEqual(semantics(self.other.state()),semantics(state))
+        headers, rows = detail_table(state,state["matches"])
+        identity = next(m["public_key"] for m in state["matches"] if m["id"]==mid)
+        for row in rows:
+            if row[1] == identity:
+                # Starting-score draws import without a tie-breaking order too.
+                row[headers.index("计分顺序")] = ""
+        destination = ScoreStore(Path(self.temp.name)/"csv-negative-knockouts.sqlite3")
+        self.preview_commit(upload(tables.csv_table(headers,rows),"negative-knockouts.csv"),store=destination)
+        self.assertEqual(semantics(destination.state()),semantics(state))
+
     def test_previous_exports_without_calculation_order_still_import(self):
         state = self.store.state()
         headers,rows = detail_table(state,state["matches"])

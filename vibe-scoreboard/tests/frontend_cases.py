@@ -21,12 +21,29 @@ for i in range(300):
                for pid, p, c in zip((1,2,3), points, chips)]
     order = sorted((1,2,3), key=lambda pid: (-points[pid-1], -pid))
     awards = {str(pid): rng.choice([other for other in (1,2,3) if other != pid])
-              for pid in (1,2,3) if points[pid-1] == 0}
+              for pid in (1,2,3) if points[pid-1] <= 0}
     rate = rng.choice(["0.01", "0.25", "1", "2.5", "5", "12.34"])
     bases, _, _ = point_scores(entries, order, awards)
     payload = {"scoring_mode": "points", "rate": rate, "rank_order": order, "knockouts": awards, "entries": entries}
     cases.append({"input": payload, "bases": [bases[pid] for pid in (1,2,3)],
                   "totals": [(bases[e["player_id"]]+score_cents(e["extra"]))*score_cents(rate) for e in entries]})
+
+# Fixed regressions also exercise automatic ordering, absent from the random cases.
+for points, awards, expected in (
+    ((650,350,-100), {"3":2}, [6500,-500,-6000]),
+    ((650,350,-100), {"3":1}, [7500,-1500,-6000]),
+    ((525,525,-100), {"3":2}, [2500,3500,-6000]),
+    ((525,525,-100), {"3":1}, [3500,2500,-6000]),
+    ((525,525,0), {"3":2}, [2500,3500,-6000]),
+    ((525,525,0), {"3":1}, [3500,2500,-6000]),
+    ((350,350,350), {}, [0,0,0]),
+):
+    entries = [{"player_id":pid,"points":point,"chip":0,"extra":"0"}
+               for pid, point in zip((1,2,3), points)]
+    bases, _, _ = point_scores(entries, knockouts=awards)
+    assert [bases[pid] for pid in (1,2,3)] == expected
+    cases.append({"input":{"scoring_mode":"points","rate":"1","knockouts":awards,"entries":entries},
+                  "bases":expected,"totals":[value*100 for value in expected]})
 
 if __name__ == "__main__":
     if "--multi" in sys.argv:

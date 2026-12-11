@@ -131,6 +131,18 @@ function graphMatch(id,ids,scores) {
   await run("saveMatch({preventDefault(){}})");
   assert.deepEqual(plain(context.requests.at(-1).body.rank_order),[1,3,2]);
 
+  run("openMatch()");
+  elements.get("match-rate").value="1";
+  assert.equal(fillMatch([350,350,350]),true);
+  assert.deepEqual([0,1,2].map((i)=>elements.get(`total-${i}`).textContent),["0","0","0"]);
+  assert([0,1,2].every((i)=>elements.get(`rank-label-${i}`).classList.contains("hidden")));
+  assert.equal(run("readMatchForm().rank_order"),undefined);
+  const beforeStartingTie=context.requests.length;
+  await run("saveMatch({preventDefault(){}})");
+  assert.equal(context.requests.length,beforeStartingTie+1);
+  assert.equal(elements.get("knockout-dialog").open,false);
+  assert.deepEqual(plain(context.requests.at(-1).body.knockouts),{});
+
   // Switching entry modes preserves both drafts and shares only match metadata.
   assert(elements.has("multi-scoring-mode"),"多人录分应提供切回记一局的计分方式选择框");
   const chooseMatchMode=(mode)=>{
@@ -368,6 +380,46 @@ function graphMatch(id,ids,scores) {
   for(let i=0;i<5;i++) await Promise.resolve();
   assert.deepEqual([0,1,2].map((i)=>elements.get(`total-${i}`).textContent),["+355","-55","-300"]);
   assert.deepEqual(plain(context.requests.at(-1).body.knockouts),{"3":2});
+
+  run("openMatch()");
+  elements.get("match-rate").value="1";
+  assert.equal(fillMatch([650,350,-100]),true);
+  assert(!elements.get("knockout-button").classList.contains("hidden"));
+  assert.deepEqual(plain(run("calculateMatch(readMatchForm()).placements")),[6500,-1500,-5000]);
+  const beforeNegative=context.requests.length;
+  await run("saveMatch({preventDefault(){}})");
+  assert.equal(context.requests.length,beforeNegative);
+  assert.equal(elements.get("knockout-dialog").open,true);
+  assert.match(elements.get("knockout-description").textContent,/负数/);
+  elements.get("knockout-recipient").value="2";
+  run("finishKnockout({preventDefault(){}})");
+  for(let i=0;i<5;i++) await Promise.resolve();
+  assert.deepEqual([0,1,2].map((i)=>elements.get(`total-${i}`).textContent),["+65","-5","-60"]);
+  assert.deepEqual(plain(context.requests.at(-1).body.knockouts),{"3":2});
+  assert.equal(context.requests.at(-1).body.entries[2].points,"-100");
+
+  const savedKnockout={...graphMatch(1,[1,2,3],[65,-5,-60]),scoring_mode:"points",rank_order:[1,2,3],knockouts:{"3":2}};
+  savedKnockout.entries.forEach((entry,i)=>{entry.points=[650,350,-100][i];entry.chip=0;});
+  setData([savedKnockout]);
+  run("openMatch(1)");
+  assert.deepEqual([0,1,2].map((i)=>elements.get(`total-${i}`).textContent),["+65","-5","-60"]);
+  run("beginKnockouts(false,true)");
+  assert.equal(elements.get("knockout-recipient").value,"2");
+  elements.get("knockout-recipient").value="1";
+  run("finishKnockout({preventDefault(){}})");
+  assert.deepEqual([0,1,2].map((i)=>elements.get(`total-${i}`).textContent),["+75","-15","-60"]);
+  assert.equal(fillMatch([525,525,-100]),true);
+  assert.deepEqual([0,1,2].map((i)=>elements.get(`total-${i}`).textContent),["+35","+25","-60"]);
+  assert([0,1].every((i)=>elements.get(`rank-label-${i}`).classList.contains("hidden")));
+  assert.equal(fillMatch([525,525,1]),true);
+  assert.deepEqual(plain(run("readMatchForm().knockouts")),{});
+  assert(elements.get("knockout-button").classList.contains("hidden"));
+  assert.equal(fillMatch([525,525,-100]),true);
+  assert.deepEqual(plain(run("calculateMatch(readMatchForm()).missingAwards")),[3]);
+  assert.equal(fillMatch([525,525,""]),false);
+  assert(elements.get("knockout-button").classList.contains("hidden"));
+
+  setData();
 
   run("openMatch()");
   assert.equal(fillMatch([1050,0,0]),false);

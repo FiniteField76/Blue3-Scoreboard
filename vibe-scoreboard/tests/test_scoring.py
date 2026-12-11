@@ -66,10 +66,81 @@ class PointTests(unittest.TestCase):
         self.assertFalse(self.store.state()["matches"])
 
     def test_knockout_recipient_required_and_must_be_another_player(self):
-        for awards in (None, {}, {"3": 3}, {"3": 99}, {"2": 1}, {"3": 2, "1": 2}):
-            with self.subTest(awards=awards), self.assertRaises(AppError):
-                self.store.save_match(points_fixture((830, 290, 0), (0, 0, 0), knockouts=awards))
+        for third in (0, -100):
+            for awards in (None, {}, {"3": 3}, {"3": 99}, {"2": 1}, {"3": 2, "1": 2}):
+                with self.subTest(third=third, awards=awards), self.assertRaises(AppError):
+                    self.store.save_match(points_fixture((830, 290, third), (0, 0, 0), knockouts=awards))
         self.assertFalse(self.store.state()["matches"])
+
+    def test_negative_points_use_zero_placement_then_selected_knockout_award(self):
+        for third in (0, -1, -100):
+            for winner, expected in ((1, [7500, -1500, -6000]), (2, [6500, -500, -6000])):
+                record = points_fixture((650, 350, third), (0, 0, 0), rate="1")
+                # Seat order must not determine who receives the knockout award.
+                for entries in (record["entries"], list(reversed(record["entries"]))):
+                    with self.subTest(third=third, winner=winner, seats=[e["player_id"] for e in entries]):
+                        bases, order, awards = point_scores(entries, knockouts={"3": winner})
+                        self.assertEqual([bases[i] for i in (1, 2, 3)], expected)
+                        self.assertEqual(order, [1, 2, 3])
+                        self.assertEqual(awards, {"3": winner})
+
+    def test_three_starting_scores_need_no_order_and_score_zero(self):
+        record = points_fixture((350, 350, 350), (0, 0, 0), rate="1")
+        for order in (None, [1, 2, 3], [3, 1, 2]):
+            with self.subTest(order=order):
+                self.assertEqual(point_scores(record["entries"], order)[0], {1: 0, 2: 0, 3: 0})
+        self.store.save_match(record)
+        self.assertEqual(self.totals(), [0, 0, 0])
+        self.assertEqual([e["finish_rank"] for e in self.match()["entries"]], [1, 1, 1])
+        self.assertEqual(self.match()["knockouts"], {})
+        record["entries"][0]["chip"] = 1
+        record["entries"][1]["chip"] = -1
+        record["entries"][2]["extra"] = "2"
+        record["rate"] = "0.25"
+        record["revision"] = self.match()["revision"]
+        self.store.save_match(record, self.match()["id"])
+        self.assertEqual(self.totals(), [Decimal("0.75"), Decimal("-0.75"), Decimal("0.5")])
+
+    def test_other_three_way_ties_still_require_order(self):
+        entries = points_fixture((400, 400, 400), (0, 0, 0))["entries"]
+        with self.assertRaisesRegex(AppError, "点数相同"):
+            point_scores(entries)
+        self.assertEqual(point_scores(entries, [1, 2, 3])[0], {1: 1000, 2: 0, 3: -1000})
+
+    def test_top_tie_splits_before_knockout_transfer_for_negative_points(self):
+        for third in (0, -100):
+            entries = points_fixture((525, 525, third), (0, 0, 0))["entries"]
+            for winner, expected in ((1, [3500, 2500, -6000]), (2, [2500, 3500, -6000])):
+                with self.subTest(third=third, winner=winner):
+                    bases, _, _ = point_scores(entries, knockouts={"3": winner})
+                    self.assertEqual([bases[i] for i in (1, 2, 3)], expected)
+
+    def test_negative_knockout_survives_restart_and_recipient_edit(self):
+        record = points_fixture((650, 350, -100), (0, 0, 0), rate="1", knockouts={"3": 2})
+        mid = self.store.save_match(record)
+        self.assertEqual(self.totals(), [65, -5, -60])
+        self.assertEqual(ScoreStore(self.store.path).state(), self.store.state())
+        self.assertEqual(self.match()["entries"][2]["points"], -100)
+        record.update(revision=1, knockouts={"3": 1})
+        self.store.save_match(record, mid)
+        self.assertEqual(self.totals(), [75, -15, -60])
+        self.assertEqual(self.match()["knockouts"], {"3": 1})
+
+    def test_old_top_tie_without_negative_knockout_recipient_still_opens(self):
+        record = points_fixture((500, 500, 0), (0, 0, 0), rate="1", knockouts={"3": 2})
+        mid = self.store.save_match(record)
+        with self.store.connection(write=True) as db:
+            db.execute("DELETE FROM metadata WHERE key='top_tie_scoring_v2'")
+            db.execute("UPDATE entries SET points=-100 WHERE match_id=? AND player_id=3", (mid,))
+            db.execute("UPDATE matches SET knockouts='{}' WHERE id=?", (mid,))
+            for pid, base in ((1, 3000), (2, 3000), (3, -6000)):
+                db.execute("UPDATE entries SET base_cents=? WHERE match_id=? AND player_id=?", (base, mid, pid))
+        before = self.store.state()
+        self.assertEqual(ScoreStore(self.store.path).state(), before)
+        record["entries"][2]["points"] = -100
+        record.update(revision=1, knockouts={"3": 2})
+        self.store.save_match(record, mid)
+        self.assertEqual(self.totals(), [25, 35, -60])
 
     def test_multiple_zero_players_each_have_an_award(self):
         record = points_fixture((1050, 0, 0), (0, 0, 0), rank_order=[1, 2, 3], knockouts={"2": 1, "3": 1})
@@ -290,6 +361,19 @@ class NewEndpointTests(unittest.TestCase):
     setUp = legacy_tests.HttpTests.setUp
     tearDown = legacy_tests.HttpTests.tearDown
     request = legacy_tests.HttpTests.request
+
+    def test_negative_knockout_and_starting_tie_endpoints(self):
+        negative = points_fixture((650, 350, -100), (0, 0, 0), rate="1")
+        self.assertEqual(self.request("/api/matches", "POST", negative)[0], 400)
+        self.assertFalse(json.loads(self.request("/api/state")[1])["matches"])
+        negative["knockouts"] = {"3": 2}
+        self.assertEqual(self.request("/api/matches", "POST", negative)[0], 201)
+        state = json.loads(self.request("/api/state")[1])
+        self.assertEqual([e["total_units"] for e in state["matches"][0]["entries"]], [65*SCORE_SCALE, -5*SCORE_SCALE, -60*SCORE_SCALE])
+        tied = points_fixture((350, 350, 350), (0, 0, 0), rate="1", key="starting-tie-api")
+        self.assertEqual(self.request("/api/matches", "POST", tied)[0], 201)
+        state = json.loads(self.request("/api/state")[1])
+        self.assertEqual([e["total_units"] for e in state["matches"][0]["entries"]], [0, 0, 0])
 
     def test_rate_points_and_bulk_endpoints(self):
         self.assertEqual(self.request("/api/settings", "PUT", {"rate": "5"})[0], 200)

@@ -1,3 +1,13 @@
+## Update on Dec 11, 2026 - Point-scoring fixes
+
+- Players with zero or negative points now require an explicit knockout recipient. Negative points count as zero for placement scoring, then 10pt moves from the eliminated player to the selected recipient. With points `650 / 350 / -100`, choosing second place as the recipient gives `+65 / -5 / -60` at rate 1.
+- Three players at `350 / 350 / 350` receive zero placement scores without a tie-order prompt.
+- Tied leaders split third place's placement loss before knockout awards. If third place busts, the leaders first receive 25pt each, then the selected recipient receives the separate 10pt award and third place finishes at -60pt.
+
+The updated [host package](releases/vibe-scoreboard.zip) includes these fixes. The Windows score-entry client remains at v1.3.1. Existing records without a recorded knockout recipient can be corrected by editing the round and selecting that recipient.
+
+---
+
 ## Update on Nov 22, 2026 — v1.3.1
 
 The Windows client now includes **战绩查询 (Score Rankings)** and **恩人榜 (Net Scores by Opponent)**.

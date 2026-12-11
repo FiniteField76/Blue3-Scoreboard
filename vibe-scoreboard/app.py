@@ -118,10 +118,11 @@ def point_scores(entries, rank_order=None, knockouts=None):
     chips = {pid: integer_input(entry.get("chip"), "chip") for pid, entry in zip(ids, entries)}
     if sum(chips.values()):
         raise AppError("三人的 chip 之和必须为 0.")
+    starting_tie = all(point == 350 for point in points.values())
     if rank_order is None:
         order = sorted(ids, key=lambda pid: -points[pid])
         top_tie = points[order[0]] == points[order[1]] > points[order[2]]
-        if len(set(points.values())) != 3 and not top_tie:
+        if len(set(points.values())) != 3 and not top_tie and not starting_tie:
             raise AppError("点数相同, 请指定第二、三名或三人同分时的计分先后.")
     else:
         if not isinstance(rank_order, list) or len(rank_order) != 3:
@@ -132,18 +133,25 @@ def point_scores(entries, rank_order=None, knockouts=None):
         if any(points[order[i]] < points[order[i+1]] for i in (0, 1)):
             raise AppError("名次须按点数从高到低排列, 只可调整同分者的先后.")
     first, second, third = order
-    bases = {third: (points[third] - 500) * 10}
-    if points[first] == points[second] > points[third]:
-        # Third's cents are a multiple of ten, so the split is exact.
-        bases[first] = bases[second] = -bases[third] // 2
+    # Keep raw points for ranking. Bust losses use zero points for placement,
+    # then transfer the separate 10pt award to the explicitly selected player.
+    placement_points = {pid: max(0, point) for pid, point in points.items()}
+    if starting_tie:
+        bases = dict.fromkeys(ids, 0)
     else:
-        bases[second] = (points[second] - (500 if points[second] < 400 else 400)) * 10
-        bases[first] = -bases[second] - bases[third]
-    zeros = {str(pid) for pid in ids if points[pid] == 0}
+        bases = {third: (placement_points[third] - 500) * 10}
+        if points[first] == points[second] > points[third]:
+            # Split only the placement loss, before chips and knockout awards.
+            bases[first] = bases[second] = -bases[third] // 2
+        else:
+            second_points = placement_points[second]
+            bases[second] = (second_points - (500 if second_points < 400 else 400)) * 10
+            bases[first] = -bases[second] - bases[third]
+    busted = {str(pid) for pid in ids if points[pid] <= 0}
     if knockouts is None:
         knockouts = {}
-    if not isinstance(knockouts, dict) or set(knockouts) != zeros:
-        raise AppError("请为每位 0 点选手选择击飞赏归属.")
+    if not isinstance(knockouts, dict) or set(knockouts) != busted:
+        raise AppError("请为每位点数为 0 或负数的选手选择击飞赏归属.")
     awards = {}
     for loser, recipient in knockouts.items():
         winner = positive_id(recipient)
@@ -282,7 +290,12 @@ class ScoreStore:
             points = sorted((entry["points"] for entry in entries), reverse=True)
             if points[0] != points[1] or points[1] <= points[2]:
                 continue
-            bases, _, _ = point_scores(entries, json.loads(match["rank_order"]), json.loads(match["knockouts"]))
+            awards = json.loads(match["knockouts"])
+            if any(entry["points"] < 0 and str(entry["player_id"]) not in awards for entry in entries):
+                # Old negative-point records did not capture a recipient. Keep
+                # them editable instead of guessing a winner or blocking startup.
+                continue
+            bases, _, _ = point_scores(entries, json.loads(match["rank_order"]), awards)
             if all(entry["base_cents"] == bases[entry["player_id"]] for entry in entries):
                 continue
             db.executemany("UPDATE entries SET base_cents=? WHERE match_id=? AND player_id=?",
